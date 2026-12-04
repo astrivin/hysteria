@@ -50,8 +50,8 @@ transport:
     autoFirewall: true
     mtu: 1500
     handshakeTimeout: 5s
-    # 可省略；默认按路由选择本地 IP，并分配临时 TCP 源端口。
-    # localAddr: 0.0.0.0:30443
+    # 可省略；每次新连接按路由选择本地 IP，并申请临时 TCP 源端口。
+    # localAddr: ":0"
     # 可省略；只影响外层握手中的 HTTP Host。
     host: www.example.org
 
@@ -76,7 +76,7 @@ sudo ./hysteria client -c client.yaml
 | `transport.type` | 双端 | `udp` | 选择 `faketcp` 启用本实现 |
 | `transport.faketcp.autoFirewall` | 双端 | `false` | 启动时添加固定 RST 规则，退出时删除；重连不修改规则 |
 | `transport.faketcp.mtu` | 双端 | `1500` | 外层 IP 包的发送大小上限，允许 `1280`～`65535`；不修改网卡 MTU |
-| `transport.faketcp.localAddr` | 客户端 | 空 | 本地 IP 与 TCP 源端口；端口 `0` 表示自动分配 |
+| `transport.faketcp.localAddr` | 客户端 | 空 | 本地 IP 与 TCP 源端口；省略或端口 `0` 时每次新连接申请临时端口，推荐移动网络使用 |
 | `transport.faketcp.host` | 客户端 | 空 | 可选 HTTP Host，最多 253 字节；只允许主机名/IP及可选端口所需的字符 |
 | `transport.faketcp.handshakeTimeout` | 客户端 | `5s` | 外层 TCP 和可选 HTTP 前导交换的总握手超时 |
 | `transport.faketcp.idleTimeout` | 服务端 | `2m` | 回收空闲 FakeTCP 对端状态的期限；不是 QUIC 保活设置 |
@@ -122,7 +122,11 @@ sudo env HYSTERIA_FIREWALL_BACKEND=nftables ./hysteria server -c server.yaml
 
 自动模式启动时解析并固定本进程使用的服务器 IP/端口，后续重连继续使用该目标；原域名或显式 `tls.sni` 保留用于 TLS 校验。服务器 DNS 地址变化时重启进程，使目标和规则一起更新。即使使用 `lazy: true`，自动模式也需要在启动阶段确定目标地址。未开启自动管理时保留原有重连解析行为。
 
-要支持 Wi-Fi/移动网络切换，客户端 `localAddr` 留空，或只固定端口，例如 `localAddr: ":6666"`；不要绑定某个 Wi-Fi 的具体 IP。每次新连接仍按当前路由选择本地源 IP。已建立连接不原地迁移到另一个源 IP，切网后的请求可能先触发旧连接超时，再由现有重连机制恢复。
+移动网络、设备休眠恢复和网络切换场景，推荐省略客户端 `localAddr`，或使用 `localAddr: ":0"`。每次新连接按当前路由选择本地源 IP，并由系统申请临时 TCP 源端口；不要绑定某个 Wi-Fi 的具体 IP。服务端监听端口不需要改变，自动防火墙规则已经覆盖不同客户端源端口。
+
+固定源端口（例如 `localAddr: ":6666"`）仍受支持，但不推荐用于上述场景。旧半开 TCP/NAT 状态可能阻止相同地址与端口的新握手；重启客户端不会必然清除这些外部状态。隔离实测已复现旧 `SYN_SENT` 状态下的同端口失败，并验证更换源端口立即恢复，见[移动网络重连诊断](FAKETCP_MOBILE_RECONNECT.md)。端口 `0` 表示每次重新申请临时端口，不保证绝不重复，也不能控制中间 NAT 最终分配的公网映射。
+
+已建立连接不原地迁移到另一个源 IP；切网后的请求可能先触发旧连接超时，再由现有重连机制恢复。更换客户端源端口发生在重新建立连接时，与服务端端口跳跃是两回事；FakeTCP 仍不支持服务端端口跳跃。
 
 正常关闭、SIGINT/SIGTERM 以及已覆盖的初始化/运行失败出口会清理规则。初始化期间的信号可能等待当前初始化或握手结束。删除失败会记录错误；SIGKILL、崩溃或断电无法执行清理。升级旧逐连接版本时先正常停止旧进程；新版不扫描或接管旧 `HY2-FT-*` 链。
 
